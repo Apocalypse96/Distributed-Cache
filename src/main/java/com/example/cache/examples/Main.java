@@ -8,6 +8,8 @@ import com.example.cache.distribution.Murmur3Hash;
 import com.example.cache.store.InMemoryStore;
 import com.example.cache.store.KeyValueStore;
 import com.example.cache.strategy.CacheStrategy;
+import com.example.cache.strategy.decorators.PrefetchingStrategy;
+import com.example.cache.strategy.decorators.RequestCollapsingStrategy;
 
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -58,6 +60,17 @@ public class Main {
         dcache.put("user:2", "bob");
         System.out.println("DC get user:1 -> " + dcache.get("user:1").orElse("<miss>"));
         System.out.println("DC get user:2 -> " + dcache.get("user:2").orElse("<miss>"));
+
+        // Decorators: request collapsing + prefetching
+        CacheStrategy<String, String> collapsing = new RequestCollapsingStrategy<>(readThrough);
+        CacheStrategy<String, String> prefetching = new PrefetchingStrategy<>(collapsing, k -> java.util.List.of(k + ":next"), 2);
+
+        db.write("item:1", "one");
+        db.write("item:1:next", "two");
+        System.out.println("Prefetch get item:1 -> " + prefetching.get("item:1").orElse("<miss>"));
+        // Give prefetch time to run
+        Thread.sleep(200);
+        System.out.println("Prefetch subsequent get item:1:next -> " + prefetching.get("item:1:next").orElse("<miss>"));
     }
 }
 

@@ -288,6 +288,126 @@ dcache.addNode(new CacheNode<>("node-3", CacheFactory.writeThrough(db, 100, 10, 
 - Metrics: hit/miss, latencies, queue depths
 - Expiration sweeper and near-cache invalidation/pub-sub
 
+## 13. Additional Features: Request Collapsing and Prefetching
+
+- Request Collapsing (`RequestCollapsingStrategy`): coalesces concurrent `get(key)` calls; only one underlying fetch occurs, and all waiters receive the same result.
+- Prefetching (`PrefetchingStrategy`): after a successful `get(key)`, asynchronously fetch related keys from a `neighborProvider` (e.g., `X -> [X+1]`).
+
+Example:
+
+```java
+CacheStrategy<String, String> collapsing = new RequestCollapsingStrategy<>(readThrough);
+CacheStrategy<String, String> prefetching = new PrefetchingStrategy<>(collapsing, k -> List.of(k + ":next"), 2);
+```
+
+## 14. UML (Mermaid) – Low-Level Design
+
+```mermaid
+classDiagram
+    direction TB
+
+    class CacheReader~K,V~ {
+        <<interface>>
+        +Optional~V~ get(K key)
+    }
+    class CacheWriter~K,V~ {
+        <<interface>>
+        +void put(K,V)
+        +void invalidate(K)
+        +void clear()
+    }
+    class Cache~K,V~ {
+        <<interface>>
+    }
+    CacheReader <|-- Cache
+    CacheWriter <|-- Cache
+
+    class CacheEntry~V~ {
+        -V value
+        -long expiresAtEpochMs
+        +V getValue()
+        +boolean isExpired(long now)
+        +long getExpiresAtEpochMs()
+    }
+
+    class EvictionPolicy~K~ {
+        <<interface>>
+        +void recordAccess(K)
+        +K evictCandidate()
+        +void remove(K)
+        +void clear()
+    }
+    class LruEvictionPolicy~K~
+    EvictionPolicy <|.. LruEvictionPolicy
+
+    class KeyValueStore~K,V~ {
+        <<interface>>
+        +Optional~V~ read(K)
+        +void write(K,V)
+        +void delete(K)
+    }
+    class InMemoryStore~K,V~
+    KeyValueStore <|.. InMemoryStore
+
+    class CacheStrategy~K,V~ {
+        <<interface>>
+        +Optional~V~ get(K)
+        +void put(K,V)
+        +void invalidate(K)
+        +void clear()
+    }
+
+    class ReadThroughStrategy~K,V~
+    class WriteThroughStrategy~K,V~
+    class WriteAroundStrategy~K,V~
+    class WriteBehindStrategy~K,V~
+
+    CacheStrategy <|.. ReadThroughStrategy
+    CacheStrategy <|.. WriteThroughStrategy
+    CacheStrategy <|.. WriteAroundStrategy
+    CacheStrategy <|.. WriteBehindStrategy
+
+    class RequestCollapsingStrategy~K,V~
+    class PrefetchingStrategy~K,V~
+    CacheStrategy <|.. RequestCollapsingStrategy
+    CacheStrategy <|.. PrefetchingStrategy
+    RequestCollapsingStrategy --> CacheStrategy : delegates
+    PrefetchingStrategy --> CacheStrategy : delegates
+
+    class HashFunction {
+        <<interface>>
+        +long hash(String)
+    }
+    class Murmur3Hash
+    HashFunction <|.. Murmur3Hash
+
+    class ConsistentHashRing~N~ {
+        -NavigableMap~Long,N~ ring
+        +void addNode(N,String)
+        +void removeNode(String)
+        +N locate(String)
+        +List~N~ locateReplicas(String,int)
+    }
+
+    class CacheNode~K,V~ {
+        -String nodeId
+        -CacheStrategy~K,V~ localCache
+    }
+
+    class DistributedCache~K,V~ {
+        -ConsistentHashRing~CacheNode~ ring
+        -int replicationFactor
+        +Optional~V~ get(K)
+        +void put(K,V)
+        +void invalidate(K)
+        +void clear()
+    }
+
+    DistributedCache --> ConsistentHashRing
+    ConsistentHashRing --> CacheNode
+    CacheNode --> CacheStrategy
+```
+
 ---
 
 This implementation is intentionally modular so you can evolve each part independently while preserving the SOLID contract boundaries.
